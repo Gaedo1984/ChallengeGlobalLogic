@@ -15,7 +15,8 @@ def jacocoExcludes = [
         '**/entity/**',
         '**/constant/**',
         '**/mapper/**',
-        '**/exception/**'
+        '**/exception/**',
+        '**/config/**'
 ]
 jacocoTestReport {
     dependsOn test

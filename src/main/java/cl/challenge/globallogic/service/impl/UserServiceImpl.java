@@ -3,63 +3,35 @@ package cl.challenge.globallogic.service.impl;
 import cl.challenge.globallogic.dto.request.UserRequest;
 import cl.challenge.globallogic.dto.response.LoginUserResponse;
 import cl.challenge.globallogic.dto.response.SignUpResponse;
-import cl.challenge.globallogic.entity.Phone;
 import cl.challenge.globallogic.entity.User;
 import cl.challenge.globallogic.exception.*;
+import cl.challenge.globallogic.mapper.UserMapper;
 import cl.challenge.globallogic.repository.UserRepository;
 import cl.challenge.globallogic.service.UserService;
 import cl.challenge.globallogic.service.JwtService;
 
 import cl.challenge.globallogic.validation.UserValidator;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.*;
-import java.util.stream.Collectors;
-
-import static cl.challenge.globallogic.mapper.Mapper.mapToLoginUserResponse;
-import static cl.challenge.globallogic.mapper.Mapper.mapToSignUpResponse;
 
 @Service
+@RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
 
     private final UserRepository repository;
     private final JwtService jwtService;
     private final UserValidator validator;
-
-    public UserServiceImpl(UserRepository repository, JwtService jwtService, UserValidator validator) {
-        this.repository = repository;
-        this.jwtService = jwtService;
-        this.validator = validator;
-    }
-
-    private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+    private final UserMapper userMapper;
 
     @Override
     public SignUpResponse create(UserRequest request) {
         validator.validate(request);
-
-        User user = User.builder()
-                .id(UUID.randomUUID())
-                .name(request.getName())
-                .email(request.getEmail())
-                .password(encoder.encode(request.getPassword()))
-                .created(LocalDateTime.now())
-                .lastLogin(LocalDateTime.now())
-                .token(jwtService.generateToken(request.getEmail()))
-                .isActive(true)
-                .build();
-
-        if (request.getPhones() != null) {
-            List<Phone> phones = request.getPhones().stream()
-                    .map(p -> new Phone(null, p.getNumber(), p.getCitycode(), p.getCountrycode()))
-                    .collect(Collectors.toList());
-            user.setPhones(phones);
-        }
+        User user = userMapper.toEntity(request);
         repository.save(user);
 
-        return mapToSignUpResponse(user);
+        return userMapper.mapToSignUpResponse(user);
     }
 
     @Override
@@ -77,6 +49,6 @@ public class UserServiceImpl implements UserService {
         User updatedUser = repository.save(user);
 
         // Retornar respuesta mapeada
-        return mapToLoginUserResponse(updatedUser);
+        return userMapper.mapToLoginUserResponse(updatedUser);
     }
 }

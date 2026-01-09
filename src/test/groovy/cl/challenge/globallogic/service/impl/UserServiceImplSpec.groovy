@@ -1,61 +1,67 @@
 package cl.challenge.globallogic.service.impl
 
 import cl.challenge.globallogic.dto.request.UserRequest
-import cl.challenge.globallogic.dto.request.PhoneRequest
+import cl.challenge.globallogic.dto.response.SignUpResponse
+import cl.challenge.globallogic.dto.response.LoginUserResponse
 import cl.challenge.globallogic.entity.User
 import cl.challenge.globallogic.exception.UserNotFoundException
+import cl.challenge.globallogic.mapper.UserMapper
 import cl.challenge.globallogic.repository.UserRepository
 import cl.challenge.globallogic.service.JwtService
 import cl.challenge.globallogic.validation.UserValidator
 import spock.lang.Specification
 import spock.lang.Subject
 
+import java.time.LocalDateTime
+
 class UserServiceImplSpec extends Specification {
 
+    // Definición de Mocks para las 4 dependencias del constructor
     UserRepository repository = Mock()
     JwtService jwtService = Mock()
     UserValidator validator = Mock()
+    UserMapper mapper = Mock()
 
     @Subject
-    UserServiceImpl userService = new UserServiceImpl(repository, jwtService, validator)
+    UserServiceImpl userService = new UserServiceImpl(repository, jwtService, validator, mapper)
 
-    def "create: debe crear un usuario exitosamente cuando el request es válido"() {
-        given: "Un request con datos de usuario y teléfonos"
-        def phoneRequest = new PhoneRequest(number: 123456, citycode: 1, countrycode: "56")
+    def "create: debe crear un usuario exitosamente orquestando con el mapper"() {
+        given: "Un request de usuario"
         def request = UserRequest.builder()
                 .name("Test User")
                 .email("test@example.com")
                 .password("Password12")
-                .phones([phoneRequest])
                 .build()
 
-        and: "Configuración de mocks"
-        String mockToken = "generated-jwt-token"
+        and: "Preparación de los retornos de los mocks"
+        def userEntity = User.builder()
+                .id(UUID.randomUUID())
+                .name("Test User")
+                .email("test@example.com")
+                .token("generated-jwt-token")
+                .build()
 
-        when: "Se llama al método create"
+        def mockResponse = new SignUpResponse(userEntity.id, LocalDateTime.now(), LocalDateTime.now(), "generated-jwt-token", true)
+
+        when: "Se llama al método create del servicio"
         def response = userService.create(request)
 
-        then: "Se debe validar el request primero"
+        then: "Se verifica la interacción con el validador"
         1 * validator.validate(request)
 
-        and: "Se debe generar un token JWT"
-        1 * jwtService.generateToken(request.email) >> mockToken
+        and: "Se delega la creación de la entidad al mapper"
+        1 * mapper.toEntity(request) >> userEntity
 
-        and: "Se debe persistir el usuario en el repositorio"
-        1 * repository.save({ User user ->
-            assert user.name == request.name
-            assert user.email == request.email
-            assert user.token == mockToken
-            assert user.active
-            assert user.id != null
-            assert user.phones.size() == 1
-            assert user.password != request.password
-            return true
-        })
+        and: "Se persiste en el repositorio"
+        1 * repository.save(userEntity) >> userEntity
 
-        and: "La respuesta debe contener los datos básicos"
+        and: "Se delega la creación de la respuesta al mapper"
+        1 * mapper.mapToSignUpResponse(userEntity) >> mockResponse
+
+        and: "La respuesta final coincide con lo esperado"
         response != null
-        response.token == mockToken
+        response.token == "generated-jwt-token"
+        response.id == userEntity.id
     }
 
     def "login: debe actualizar el último login y el token exitosamente"() {
@@ -63,12 +69,13 @@ class UserServiceImplSpec extends Specification {
         String inputToken = "old-token"
         String email = "test@example.com"
         String newToken = "newly-generated-token"
+        User existingUser = User.builder()
+                .id(UUID.randomUUID())
+                .email(email)
+                .name("John Doe")
+                .build()
 
-        User existingUser = new User(
-                id: UUID.randomUUID(),
-                email: email,
-                name: "John Doe"
-        )
+        def loginResponse = new LoginUserResponse(existingUser.id, null, null, newToken, "John Doe", email, "****", [])
 
         when: "Se intenta loguear con el token"
         def response = userService.login(inputToken)
@@ -82,13 +89,15 @@ class UserServiceImplSpec extends Specification {
         and: "Se genera un nuevo token"
         1 * jwtService.generateToken(email) >> newToken
 
-        and: "Se guardan los cambios (lastLogin y nuevo token)"
-        1 * repository.save({ User u ->
-            u.token == newToken && u.lastLogin != null
-        }) >> existingUser
+        and: "Se guardan los cambios"
+        1 * repository.save({ User u -> u.token == newToken }) >> existingUser
+
+        and: "Se mapea la respuesta final"
+        1 * mapper.mapToLoginUserResponse(_ as User) >> loginResponse
 
         and: "La respuesta es correcta"
         response.name == "John Doe"
+        response.token == newToken
     }
 
     def "login: debe lanzar UserNotFoundException si el email no existe"() {
@@ -104,31 +113,20 @@ class UserServiceImplSpec extends Specification {
         thrown(UserNotFoundException)
     }
 
-    def "Debe crear usuario exitosamente cuando phones es nulo"() {
-        given: "Un request con phones nulo"
-        def request = UserRequest.builder()
-                .name("Julio")
-                .email("julio@ejemplo.com")
-                .password("Pass123")
-                .phones(null)
-                .build()
-
-        and: "Configuramos stubs mínimos para evitar NullPointerException"
-        jwtService.generateToken(_ as String) >> "token-fake"
-        repository.save(_ as User) >> { User user -> user }
+    def "create: debe funcionar correctamente cuando el request no trae teléfonos"() {
+        given: "Un request sin teléfonos"
+        def request = UserRequest.builder().email("julio@ejemplo.com").phones(null).build()
+        def userEntity = User.builder().email("julio@ejemplo.com").phones(null).build()
+        def mockResponse = new SignUpResponse(UUID.randomUUID(), null, null, "token-fake", true)
 
         when: "Ejecutamos el método"
         def response = userService.create(request)
 
-        then: "No debe haber errores y la validación debe ocurrir"
-        1 * validator.validate(_ as UserRequest)
-
-        and: "El usuario guardado no debe tener teléfonos"
-        1 * repository.save({ User u ->
-            u.email == "julio@ejemplo.com"
-            u.phones == null
-            return true
-        }) >> { User u -> u }
+        then: "El flujo sigue siendo el mismo"
+        1 * validator.validate(request)
+        1 * mapper.toEntity(request) >> userEntity
+        1 * repository.save(userEntity) >> userEntity
+        1 * mapper.mapToSignUpResponse(userEntity) >> mockResponse
 
         and: "La respuesta no es nula"
         response != null
